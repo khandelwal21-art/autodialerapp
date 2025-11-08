@@ -204,10 +204,10 @@ packages:
     dependency: "direct main"
     description:
       name: phone_state
-      sha256: "7989a5ef30b803a4f6a20c54c553b05f6811b9288e93b222416a580a0783d76c"
+      sha256: "2aa408beedafaca1b8d09a2368c067489492cdc0c252387e905a310450f11701"
       url: "https://pub.dev"
     source: hosted
-    version: "3.0.0"
+    version: "3.0.1"
   plugin_platform_interface:
     dependency: transitive
     description:

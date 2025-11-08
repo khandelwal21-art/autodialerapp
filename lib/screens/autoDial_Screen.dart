@@ -1,15 +1,16 @@
-
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_phone_direct_caller/flutter_phone_direct_caller.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:phone_state/phone_state.dart';
-import 'package:flutter/material.dart';
 
-class AutoDialScreen extends StatefulWidget {
+
+class AutoDialerWidget extends StatefulWidget {
   @override
-  State<AutoDialScreen> createState() => _AutoDialScreenState();
+  State<AutoDialerWidget> createState() => _AutoDialerWidgetState();
 }
-
-class _AutoDialScreenState extends State<AutoDialScreen> {
+class _AutoDialerWidgetState extends State<AutoDialerWidget> {
+  static const EventChannel _phoneStateEventChannel = EventChannel('com.example.phone_state/events');
   final List<String> numbers = [
     '6378603443',
     '9828271115',
@@ -19,219 +20,231 @@ class _AutoDialScreenState extends State<AutoDialScreen> {
     '6367686257',
     '9521399708',
     '7357842170',
-    // add more numbers here
+
+
+    // Add more numbers here
   ];
-  List<String> dropdownItems = ['Option 1', 'Option 2', 'Option 3'];
-  String selectedOption = 'Option 1';
-  bool interested = false;
-  bool dialogShown = false;
+  bool callInProgress = false;
   List<String> statuses = [];
   int currentIndex = 0;
   bool isDialing = false;
   PhoneStateStatus? lastState;
   bool callHandled = false;
+  bool isStreamError = false;
+  bool dialogShown=false;
+  List<String> dropdownItems = ['option 1','option 2','option 3'];
+  String selectedOption = 'Option 1';
 
-  Future<bool> _requestPermission() async {
+
+
+
+  @override
+  void initState() {
+    super.initState();
+    statuses = List.filled(numbers.length, 'Idle');
+
+  }
+
+  void  _startListeningPhoneState(){
+    _phoneStateEventChannel.receiveBroadcastStream().listen((event){
+      _handlePhoneStateChange(event);
+    },onError: (error){
+      print("Phone state stream error: $error");
+      setState(() {
+        isStreamError = true;
+      });
+    }
+    );
+  }
+
+
+  Future<bool> _requestPermission() async
+  {
     var status = await Permission.phone.status;
     if (!status.isGranted) {
       status = await Permission.phone.request();
     }
+
+
     return status.isGranted;
   }
 
-  void _toggleDialer() async {
-    if (isDialing) {
+
+  void _toggleDialer() async
+  {
+    if (!isDialing) {
       bool granted = await _requestPermission();
       if (!granted) {
-        // Handle permission denied (show dialog/toast)
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
               content: Text('Phone permission is required to start dialing')),
         );
         return;
       }
-    } else {
-      // Start dialing
-      setState(() {
-        isDialing = true;
-        currentIndex = 0;
-        callHandled = false;
-        statuses = List.filled(numbers.length, 'Idle');
-      });
-      _callCurrentNumber();
-    }
-  }
+      _startListeningPhoneState();
 
-  void _callCurrentNumber() async {
-    if (currentIndex < numbers.length && isDialing) {
-      await FlutterPhoneDirectCaller.callNumber(numbers[currentIndex]);
-    }
-  }
-
-  void _handlePhoneStateChange(PhoneStateStatus? status)
-  {
-    if (!isDialing || callHandled || status == null) return;
-
-    if (status == PhoneStateStatus.CALL_STARTED && !dialogShown) {
-      dialogShown = true;
-        _showCallConnectedDialog(numbers[currentIndex]);
-    }
-
-      if (status == PhoneStateStatus.CALL_ENDED &&
-          lastState != PhoneStateStatus.CALL_ENDED &&
-          lastState != PhoneStateStatus.NOTHING) {
-        callHandled = true;
-        dialogShown = false;
         setState(() {
-          statuses[currentIndex] = 'Called'; // mark only current as Called
+          isDialing = true;
+          currentIndex = 0;
+          callHandled = false;
+          statuses = List.filled(numbers.length, 'Idle');
+          isStreamError = false;
         });
+      // slight delay before first call
+      Future.delayed(const Duration(milliseconds: 300), _callCurrentNumber);
+    } else {
+      setState(() {
+        isDialing = false;
+      });
+    }
+  }
 
+  void _callCurrentNumber() async
+  {
+    if (currentIndex < numbers.length && isDialing) {
+      setState(() {
+        statuses[currentIndex] = 'Calling';// Mark the number as calling here
+        callInProgress=true;
+      });
+      try {
+        await FlutterPhoneDirectCaller.callNumber(numbers[currentIndex]);
+      } catch (e) {
+        print("Error calling number: $e");
+        setState(() {
+          statuses[currentIndex] = 'Failed';
+          callInProgress = false;
+        });
+      }
+    }
+  }
+
+  void _handlePhoneStateChange(dynamic state)
+  {
+    print('Phone state changed: $state');
+    if(state=='CALL_STARTED' && !dialogShown ){
+      dialogShown=true;
+      callInProgress=true;
+      showDialog
+        (context: context,
+          builder: (context) => AlertDialog(
+        title: Text(numbers[currentIndex]),
+        content:DropdownButton<String>(
+          value: selectedOption,
+          items: dropdownItems.map((String value)
+          {
+            return DropdownMenuItem<String>(
+              value: value,
+              child: Text(value),
+            );
+          }).toList(),
+          onChanged: (String? value) {
+            setState(() {
+              selectedOption=value!;
+            });
+          },
+
+        ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  dialogShown = false; // reset dialogShown here
+                  if (!callInProgress && isDialing) {
+                    _moveToNextNumber();
+                  }
+                },
+                child: Text('Ok'),
+              ),
+
+            ],
+          ),
+      );
+
+    }
+
+    if (state == 'CALL_ENDED' && callInProgress ) {
+      callHandled = true;
+      setState(() {
+        statuses[currentIndex] = 'Called';
+        callInProgress=false;
+      });
+
+      if (!dialogShown) {
         Future.delayed(Duration(seconds: 5), () {
           if (!isDialing) return;
-          setState(() {
-            currentIndex++;
-            callHandled = false;
-            statuses[currentIndex] = 'Calling'; // mark only current as Called
-          });
-          if (currentIndex < numbers.length) {
-            _callCurrentNumber();
-          } else {
-            setState(() {
-              isDialing = false;
-            });
-          }
+          _moveToNextNumber();
         });
       }
-      lastState = status;
-
     }
-
-
+  }
+  void _moveToNextNumber() {
+    if (currentIndex < numbers.length) {
+      setState(() {
+        currentIndex++;
+        statuses[currentIndex] = 'Calling';
+      });
+      _callCurrentNumber();
+    } else {
+      setState(() => isDialing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text("✅ All numbers called successfully.")),
+      );
+    }
+  }
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text('Auto Dialer')),
-      drawer: Drawer(),
-      body: StreamBuilder<PhoneState>(
-        stream: PhoneState.stream,
-        builder: (context, snapshot) {
-          PhoneStateStatus? status = snapshot.data?.status;
-
-          _handlePhoneStateChange(status);
-
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Expanded(
-                    child: ListView.builder(
-                        itemCount: numbers.length,
-                        itemBuilder: (context, index) {
-                          final status = statuses.length > index
-                              ? statuses[index]
-                              : "Idle";
-
-                          return ListTile(
-                            title: Text(numbers[index]),
-                            trailing: Text(
-                              status,
-                              style: TextStyle(
-                                color: status == "Calling"
-                                    ? Colors.orange
-                                    : status == "Called"
-                                    ? Colors.green
-                                    : Colors.grey,
-                              ),
-                            ),
-
-                          );
-                        }
-                    )),
-                Text('Number to call: ${numbers.isEmpty ||
-                    currentIndex >= numbers.length
-                    ? "-"
-                    : numbers[currentIndex]}'),
-                SizedBox(height: 20),
-                ElevatedButton(
-                  onPressed: _toggleDialer,
-                  child: Text(isDialing ? 'Stop' : 'Start'),
-                ),
-                SizedBox(height: 20),
-                if (snapshot.hasData)
-                  Text('Call State: ${snapshot.data}'),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  void _showCallConnectedDialog(String number) {
-    showDialog(
-      context: context,
-      barrierColor: Colors.black.withOpacity(0.5), // dim the background
-      builder: (context) {
-        bool localInterested = interested;
-        String localSelectedOption = selectedOption;
-
-        return StatefulBuilder(
-          builder: (context, setStateDialog) {
-            return AlertDialog(
-              backgroundColor: Colors.white.withOpacity(0.85),
-              content: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(number),
-                       Switch(
-                        value: localInterested,
-                        onChanged: (value) {
-                          setStateDialog(() {
-                            localInterested = value;
-                          });
-                        },
-                      ),
-                    ],
-                  ),
-                  DropdownButton<String>(
-                    value: localSelectedOption,
-                    items: dropdownItems.map((String value) {
-                      return DropdownMenuItem<String>(
-                        value: value,
-                        child: Text(value),
-                      );
-                    }).toList(),
-                    onChanged: (newValue) {
-                      setStateDialog(() {
-                        localSelectedOption = newValue!;
-                      });
-                    },
-                  ),
-                ],
+  Widget build(BuildContext context)
+  {
+    return  Scaffold(
+      body: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (isStreamError)
+            Padding(
+              padding: const EdgeInsets.all(8.0),
+              child: Text(
+                'Stream error occurred. Please restart the app.',
+                style: TextStyle(color: Colors.red),
               ),
-              actions: [
-                TextButton(
-                  onPressed: () {
-                    setState(() {
-                      interested = localInterested;
-                      selectedOption = localSelectedOption;
-                    });
-                    Navigator.of(context).pop();
-                    dialogShown=true;
-                  },
-                  child: Text('Ok'),
-                ),
-              ],
-            );
-          },
-        );
-      }
-
+            ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: numbers.length,
+              itemBuilder: (context, index) {
+                final status = statuses.length > index ? statuses[index] : "Idle";
+                return ListTile(
+                  title: Text(numbers[index]),
+                  trailing: Text(
+                    status,
+                    style: TextStyle(
+                      color: status == "Calling"
+                          ? Colors.orange
+                          : status == "Called"
+                          ? Colors.green
+                          : Colors.grey,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          Text
+            (
+              'Number to call: ${numbers.isEmpty || currentIndex >= numbers.length
+                  ? "-"
+                  : numbers[currentIndex]
+              }'),
+          SizedBox(height: 20),
+          ElevatedButton(
+            onPressed: _toggleDialer,
+            child: Text(
+                isDialing ? 'Stop' : 'Start '
+            ),
+          ),
+          SizedBox(height: 20),
+          Text(isDialing ? "Dialer Running..." : "Idle"),
+        ],
+      )
     );
-  }
+    }
 }
